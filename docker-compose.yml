@@ -1,0 +1,14 @@
+# VAULT_DIR=/path/to/your/Vault docker compose up -d --build
+services:
+  vault-planner:
+    build: .
+    image: vault-planner:latest
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - ${VAULT_DIR:?set VAULT_DIR to your Vault folder}:/vault:ro   # read only, never changed
+      - ./data:/data      # saved plans, filament list
+      - ./cache:/cache    # previews, safe to delete
+    # environment:
+    #   VAULT_HOSTS: vault.example.com   # only if you reach it through your own domain

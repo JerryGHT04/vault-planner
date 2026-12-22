@@ -1,0 +1,13 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+/data/
+/cache/
+# never commit model files or documents from the Vault
+*.stl
+*.STL
+*.3mf
+*.pdf
+*.step

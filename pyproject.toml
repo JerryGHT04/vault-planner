@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vault-planner"
+dynamic = ["version"]
+description = "Unofficial planner for the USSA Vault modular storage system: 3D builder, BoM, print plates, 3MF, assembly manual. Ships no model files."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "fast-simplification>=0.1.7"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+vault-planner = "vault_planner.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vault_planner = ["web/*.*", "web/local/*", "web/vendor/*.*", "web/vendor/addons/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "vault_planner.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

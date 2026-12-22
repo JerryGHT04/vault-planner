@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vault 拼装与 BoM</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body>
+<header>
+  <h1>Vault 拼装与 BoM</h1>
+  <input id="cabName" value="我的柜子" aria-label="方案名称">
+  <button id="btnUndo" title="Ctrl+Z">撤销</button>
+  <button id="btnRedo" title="Ctrl+Y">重做</button>
+  <button id="btnClear">清空</button>
+  <select id="presetSel" aria-label="示例方案"><option value="">载入示例…</option></select>
+  <span class="spacer"></span>
+  <button id="btnSave" title="保存到服务器，其他设备也能打开">保存</button>
+  <select id="planSel" aria-label="已保存的方案"><option value="">载入已保存…</option></select>
+  <button id="btnDelPlan" title="删除与当前方案名称同名的已保存方案">删除</button>
+  <button id="btnExportJson">导出方案</button>
+  <button id="btnImportJson">导入方案</button>
+  <input type="file" id="fileJson" accept=".json" hidden>
+</header>
+<main>
+  <section id="left">
+    <h3>零件库</h3>
+    <div class="bar">
+      <select id="palFamily" aria-label="系列"></select>
+      <select id="palWidth" aria-label="深度"></select>
+    </div>
+    <div id="palette"></div>
+    <h3>选中的零件</h3>
+    <div id="inspector" class="hint">点击 3D 里的零件进行选择。</div>
+    <p class="hint keys">操作：点零件库里的按钮 → 鼠标移到 3D 里，绿点是可吸附的连接点 → 点击放下。<br>
+      Esc 取消 · Delete 删除 · M 移动 · Shift+D 复制 · F 回到视角 · Ctrl+Z / Ctrl+Y 撤销重做<br>WASD 平移视角 · Q/E 下降/上升 · 点抽屉门板或翻盖可以拉开/打开<br>
+      左键拖动旋转，右键拖动平移，滚轮缩放。</p>
+  </section>
+  <section id="center">
+    <div id="view"></div>
+    <div class="viewbar"><span id="viewMsg"></span><span class="spacer"></span><span id="prog"></span><label title="浅色棚拍风格：环境光、软阴影、哑光塑料"><input type="checkbox" id="chkStudio" checked>棚拍效果</label><label title="把叠在一起的模块和零件拉开，看清每一件"><input type="checkbox" id="chkExplode">爆炸视图</label><label><input type="checkbox" id="chkDims" checked>尺寸</label><label><input type="checkbox" id="chkBed" checked>打印平台对照</label></div>
+  </section>
+  <section id="right">
+    <div class="tabs">
+      <button data-tab="bom" class="on">BoM</button>
+      <button data-tab="fil">耗材配色</button>
+      <button data-tab="extra">额外零件</button>
+      <button data-tab="set">设置</button>
+    </div>
+    <div id="tab-bom" class="tab">
+      <div id="status"></div>
+      <div id="warnings"></div>
+      <div class="scroll"><table id="bomTable"></table></div>
+      <div id="totals"></div>
+      <div id="filUse"></div>
+      <div class="bar">
+        <button id="btnPlates" class="primary">打印平台 / 3MF</button>
+        <button id="btnCsv">导出 CSV</button>
+        <button id="btnPrint">打印清单</button>
+        <button id="btnCopy">复制 STL 路径</button>
+      </div>
+    </div>
+    <div id="tab-fil" class="tab" hidden>
+      <h3>我的耗材</h3>
+      <div id="filList"></div>
+      <div class="bar"><select id="filQuick" aria-label="快速添加颜色"></select><button id="filAdd">＋ 自定义</button></div>
+      <p class="hint">颜色是近似色，可点色块改成和你的耗材一致。剩余克数可不填；填了会检查够不够用。耗材列表存在服务器上，所有方案共用。</p>
+      <h3>自动配色</h3>
+      <div class="bar"><button id="btnGen" class="primary">用我的耗材生成配色</button><button id="btnNoColors">不用配色</button></div>
+      <div id="schemes"></div>
+      <h3>当前配色（可手动改）</h3>
+      <div id="roleEdit"></div>
+      <p class="hint">单个抽屉的门板颜色可以在左边“选中的零件”里单独改。</p>
+    </div>
+    <div id="tab-extra" class="tab" hidden>
+      <p class="hint">任意目录里的零件都可以手动加进 BoM（例如格栅分隔板、手动支撑、L² 配件）。</p>
+      <input id="extraSearch" placeholder="搜索零件名或路径，如 divider、Springs、x5">
+      <div id="extraResults" class="scroll"></div>
+      <h3>改装件（轮子底座 / 背板 / 把手 / 洞洞板）</h3>
+      <div class="modkit">
+        <div class="row"><select id="modFam"><option value="S">S</option><option value="M" selected>M</option><option value="L">L</option><option value="XL">XL</option></select>
+          <select id="modN"><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option></select>
+          <span class="hint">选和你柜子最底层一样的系列和深度</span></div>
+        <label><input type="checkbox" id="modBase">轮子底座（底座 + 脚 + 2 个轮子：轮毂、轴套、盖、TPU 轮胎、压装治具）</label>
+        <label class="ind"><input type="checkbox" id="modSplit">底座用分体打印（6、7 深度才有）</label>
+        <div class="row">背板 1F <input type="number" id="modBb1" min="0" value="0"> 2F <input type="number" id="modBb2" min="0" value="0">
+          模块连接件 1F <input type="number" id="modCn1" min="0" value="0"> 2F <input type="number" id="modCn2" min="0" value="0"></div>
+        <label><input type="checkbox" id="modPull">拉杆把手（含把手锁 + 2 个锁钮）</label>
+        <label><input type="checkbox" id="modStat">固定把手</label>
+        <div class="row">洞洞板挂件 <select id="modPeg"><option value="none">不要</option><option value="ussa">USSA 洞洞板</option><option value="ikea">IKEA SKÅDIS</option></select>
+          1F <input type="number" id="modPeg1" min="0" value="0"> 2F <input type="number" id="modPeg2" min="0" value="0"></div>
+        <div class="row"><button id="modAdd">加入清单</button><span id="modMsg" class="hint"></span></div>
+        <p class="hint">另需五金：M16 螺杆（S 248 / M 338 / L 414 / XL 504 mm）、6205ZZ 轴承 ×2、卡簧 ×2、M4×25 每轮 6 颗、M6×90 每个脚 2 颗。挂墙件按你的要求不加。</p>
+      </div>
+      <h3>已添加</h3>
+      <div id="extraList"></div>
+    </div>
+    <div id="tab-set" class="tab" hidden>
+      <label>语言 / Language <select id="setLang" aria-label="Language"><option value="zh">中文</option><option value="en">English</option></select></label>
+      <button id="btnFolder" hidden>更换 Vault 文件夹</button>
+      <h3>耗材估算</h3>
+      <label>材料密度 (g/cm³) <input type="number" id="setDensity" step="0.01" value="1.24"></label>
+      <label>等效实心率（外壁+填充） <input type="number" id="setFill" step="0.05" min="0.05" max="1" value="0.30"></label>
+      <label>耗材价格（每 kg） <input type="number" id="setPrice" step="1" value="120"></label>
+      <h3>视角</h3>
+      <label><input type="checkbox" id="setWasd" checked> WASD 平移视角（Q/E 上下；开启后复制改为 Shift+D）</label>
+      <h3>打印机</h3>
+      <label>型号 <select id="setPrinter" aria-label="打印机"></select></label>
+      <label>X (mm) <input type="number" id="setBedX" value="256"></label>
+      <label>Y (mm) <input type="number" id="setBedY" value="256"></label>
+      <label>Z (mm) <input type="number" id="setBedZ" value="256"></label>
+      <label id="rowSlinger" hidden><input type="checkbox" id="setSlinger"> 热床沿 Y 方向移动（站着打的高件长边朝 Y）</label>
+      <p class="hint">非拓竹打印机导出的 3MF 只带摆盘、耗材分配、边缘和支撑设置，打印机和工艺参数用切片软件里你自己的。分盘布局按 OrcaSlicer / Bambu Studio 的方式写入。</p>
+      <p class="hint">按 STL 的打印方向检查（只允许绕竖轴旋转），放不下的零件会在清单里标红。</p>
+      <h3>每个抽屉的通用零件数量</h3>
+      <p class="hint">默认每项 1 份（依据 Drawers Naming.png 爆炸图）。数量不对可以在这里改。</p>
+      <div id="uniQty"></div>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

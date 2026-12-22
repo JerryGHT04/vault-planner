@@ -8,6 +8,10 @@ plated 3MF files and an assembly manual.
 > Not affiliated with or endorsed by USSA. **This repository contains no Vault models, drawings or documents.**
 > You need your own copy of the Vault files; please buy them from the designer and follow their licence.
 
+<p><img src="docs/images/1-cabinet.jpg" alt="3D builder with colour scheme and parts list" width="100%"></p>
+<p><img src="docs/images/5-manual.jpg" alt="Generated assembly manual" width="49%"> <img src="docs/images/2-dividers.jpg" alt="Drawer dividers" width="49%"></p>
+<p><img src="docs/images/3-print-plate.jpg" alt="Print plate preview" width="49%"> <img src="docs/images/4-exploded.jpg" alt="Exploded view" width="49%"></p>
+
 - 3D builder with snapping, drawers, fixed cells, dividers, exploded view
 - Parts list with weights and cost, CSV export
 - Filament colour schemes from the spools you own

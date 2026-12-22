@@ -5,6 +5,10 @@
 > 与 USSA 无关，也未获其认可。**本仓库不含任何 Vault 的模型、图纸或文档。**
 > 请向原作者购买文件，并遵守其授权条款。
 
+<p><img src="docs/images/1-cabinet.jpg" alt="3D 拼装、配色和零件清单" width="100%"></p>
+<p><img src="docs/images/5-manual.jpg" alt="生成的装配说明书" width="49%"> <img src="docs/images/2-dividers.jpg" alt="抽屉分隔板" width="49%"></p>
+<p><img src="docs/images/3-print-plate.jpg" alt="打印盘预览" width="49%"> <img src="docs/images/4-exploded.jpg" alt="爆炸图" width="49%"></p>
+
 ## 打印机
 
 内置拓竹、Prusa、创想三维、Elegoo、Anycubic、Qidi、Sovol、Voron 的打印尺寸，也可以自定义。

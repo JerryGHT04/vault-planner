@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Unofficial planner for the USSA Vault modular storage system: 3D builder, BoM, print plates, 3MF, assembly manual. Ships no model files."
 readme = "README.md"
 license = { text = "MIT" }
+authors = [{ name = "Haitian Gao" }]
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.22", "fast-simplification>=0.1.7"]
 

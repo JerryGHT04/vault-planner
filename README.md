@@ -39,7 +39,7 @@ Your files stay on your computer. Needs Python 3.9+.
 With [uv](https://docs.astral.sh/uv/) (Windows, macOS, Linux):
 
 ```bash
-git clone <this repository>
+git clone https://github.com/JerryGHT04/vault-planner.git
 cd vault-planner
 uvx --from . vault-planner
 ```

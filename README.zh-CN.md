@@ -32,7 +32,7 @@ python3 -m http.server -d dist 8000   # 打开 http://localhost:8000/
 用 [uv](https://docs.astral.sh/uv/)（Windows、macOS、Linux 通用）：
 
 ```bash
-git clone <本仓库地址>
+git clone https://github.com/JerryGHT04/vault-planner.git
 cd vault-planner
 uvx --from . vault-planner
 ```

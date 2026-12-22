@@ -2,6 +2,8 @@
 
 **[中文说明](README.zh-CN.md)**
 
+**▶ [Open it in your browser](https://jerryght04.github.io/vault-planner/)**: nothing to install, your files stay on your computer.
+
 Plan a cabinet of the USSA **Vault** modular storage system in your browser, then get the parts list, filament colours,
 plated 3MF files and an assembly manual.
 

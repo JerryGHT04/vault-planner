@@ -425,4 +425,7 @@ export const EN = {
   "自定义尺寸": "Custom size",
   "热床沿 Y 方向移动（站着打的高件长边朝 Y）": "Bed moves along Y (tall standing parts get their long side along Y)",
   "非拓竹打印机导出的 3MF 只带摆盘、耗材分配、边缘和支撑设置，打印机和工艺参数用切片软件里你自己的。分盘布局按 OrcaSlicer / Bambu Studio 的方式写入。": "For non-Bambu printers the 3MF carries only the plate layout, filament assignment, brims and supports; printer and process settings come from your slicer. Plates are written the OrcaSlicer / Bambu Studio way.",
+  "上面是列顶盖": "a column roof is on top",
+  "要装在 Grid 顶盖上": "it mounts on the Grid roof",
+  "{} 上面是列顶盖，装不了顶部把手：删掉列顶盖，改用抽屉自带的 Grid 顶盖": "{}: a column roof is on top, so no top handle fits. Delete the column roof and use the drawer’s own Grid roof",
 };

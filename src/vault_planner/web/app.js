@@ -128,9 +128,9 @@ function dimsOf(p) {
 const ROOF_DESC = { Grid: _t('Grid 顶盖（网格顶，可装顶部把手）'), Bowl: _t('Bowl 顶盖（顶上是个浅托盘）'), Table: _t('Table 顶盖（平整台面）'), 'Under Table Mount': _t('Under Table Mount（整列吊装在桌子下面）') };
 const pitchOf = (p) => (p.type === 'roof' ? 20 : p.floors * PITCH);
 const pieceAbove = (p) => pieces.find((q) => q !== p && Math.abs(q.pos[1] - (p.pos[1] + pitchOf(p))) < 8 && Math.abs(q.pos[0] - p.pos[0]) < dimsOf(p)[0] / 2 && Math.abs(q.pos[2] - p.pos[2]) < dimsOf(p)[2] / 2);
-// a handle only fits where nothing is stacked on it (a drawer's handle can sit on a separate roof piece); used by the 3D view, BoM and manual
-// The Bowl roof is an open tray, so it takes no handle.
-const handleFits = (p) => { const a = pieceAbove(p); if (a) return p.type === 'drawer' && a.type === 'roof'; return !(p.type === 'drawer' && /bowl/i.test(p.roof || '')); };
+// A drawer's Top Handle goes on its Gridfinity top, the "Grid" roof: not straight on the drawer, and not on the other roofs
+// or on a column roof (that one is the Sustainer lid). A Sustainer's lid takes its handle when nothing is stacked on it.
+const handleFits = (p) => !pieceAbove(p) && (p.type !== 'drawer' || /^grid$/i.test(p.roof || ''));
 /* after a removal: whatever lost its support drops down (pieces never go up) */
 function settle() {
   const done = [];
@@ -179,6 +179,7 @@ function buildBom() {
         if (!pick.length) { pick = baseplatesOf(u, 'plain'); warns.push(_t`${label} 没有所选底板，已改用普通底板`); }
         pick.forEach((bp) => add(bp, q, '底板', label));
       }
+      if (u.handle && pieceAbove(u)?.type === 'roof') warns.push(_t`${label} 上面是列顶盖，装不了顶部把手：删掉列顶盖，改用抽屉自带的 Grid 顶盖`);
       if (u.roof !== 'none' && !pieceAbove(u)) {   // the roof only closes the top of a column
         const roofs = find({ source: 'drawer', kind: 'roof', family: F, n });
         const rf = roofs.find((r) => r.variant.toLowerCase() === u.roof.toLowerCase());
@@ -699,19 +700,18 @@ function addDrawerParts(g, p, mc, ghost, tint) {
   const rf = !(divEd && divEd.uid === p.uid) && !pieceAbove(p) && p.roof && p.roof !== 'none' ? find({ source: 'drawer', kind: 'roof', family: p.family, n: p.n }).find((r) => (r.variant || '').toLowerCase() === p.roof.toLowerCase()) : null;
   if (rf && !meshCache[rf.id]) loadMesh(rf.id);
   if (rf && meshCache[rf.id] && meshCache[rf.id].geo) {
-    // preview frame already: x width, y up, z depth; exported upside down like the modules. Its plug drops into the module.
+    // preview frame already: x width, y up, z depth; exported upside down like the modules. It stacks like another module:
+    // its underside rests one pitch up and takes the nubs that stick out of the shell.
     const rg = rotated(rf.id, 'susFlip', MAP.lid); rg.computeBoundingBox(); const wb = rg.boundingBox.max;
-    const plug = lidPlug(rf.id, rg, wb.x);
-    (tagNow = 'droof', mk)(rg, hexFor('roof', p, (studio ? STUDIO_COLORS : COLORS).roof), (W - wb.x) / 2, H - plug, (D - wb.z) / 2, g, false).userData.ex = [0, 50, 0];
-    roofTop = H - plug + wb.y;
+    (tagNow = 'droof', mk)(rg, hexFor('roof', p, (studio ? STUDIO_COLORS : COLORS).roof), (W - wb.x) / 2, pitch, (D - wb.z) / 2, g, false).userData.ex = [0, 50, 0];
+    roofTop = pitch + wb.y;
   }
   if (handle && meshCache[handle.id] && meshCache[handle.id].geo) {
     const geo = rotated(handle.id, 'handle3', (x, y, z) => [-z, -x, y]);   // a rotation, not a mirror (a mirror turns the mesh inside out)
     geo.computeBoundingBox();
     const bb = geo.boundingBox;
     // Drawers Naming.png: Top Handle sits on top of the drawer's grid roof, centred; hidden when something is stacked on it
-    const above = pieceAbove(p);
-    if (handleFits(p) && !(divEd && divEd.uid === p.uid)) (tagNow = 'handle', mk)(geo, hexFor('small', p, 0x30343c), (W - bb.max.x) / 2, above ? pitch + 20 : roofTop, (D - bb.max.z) / 2, g, false).userData.ex = [0, 100, 0];
+    if (handleFits(p) && !(divEd && divEd.uid === p.uid)) (tagNow = 'handle', mk)(geo, hexFor('small', p, 0x30343c), (W - bb.max.x) / 2, roofTop, (D - bb.max.z) / 2, g, false).userData.ex = [0, 100, 0];
   }
 }
 // the through-slot in the module's left wall that takes a runner stopper: {y, z} of its centre, read from the mesh
@@ -1278,7 +1278,7 @@ function renderInspector() {
     html += _t`<div class="row"><select data-k="baseplate">${opt(BASE_OPTS.filter((b) => b[0] === 'none' || baseplatesOf(p, b[0]).length).map((b) => [b[0], b[1]]), p.baseplate || 'plain')}</select>
       ${pieceAbove(p) ? '' : _t`<select data-k="roof" title="装在这一列最上面">${opt([...roofs.map((r) => [r, ROOF_DESC[r] || r + _t(' 顶盖')]), ['none', _t('无顶盖')]], p.roof)}</select>`}
       <select data-k="lock">${opt([['key', _t('旋钮 Key（拉手，转一下可锁）')], ['hidden', _t('隐藏钥匙（拔掉钥匙才锁住）')], ['none', _t('不装旋钮（门板孔空着，没法拉）')]], p.lock)}</select></div>
-      <div class="row"><label><input type="checkbox" data-k="handle" ${p.handle ? 'checked' : ''}>顶部把手${p.handle && !handleFits(p) ? _t` <small class="hint">（${pieceAbove(p) ? _t('上面压着模块') : _t('Bowl 顶盖')}，不装）</small>` : ''}</label>
+      <div class="row"><label><input type="checkbox" data-k="handle" ${p.handle ? 'checked' : ''}>顶部把手${p.handle && !handleFits(p) ? _t` <small class="hint">（${pieceAbove(p) ? (pieceAbove(p).type === 'roof' ? _t('上面是列顶盖') : _t('上面压着模块')) : _t('要装在 Grid 顶盖上')}，不装）</small>` : ''}</label>
       <label><input type="checkbox" data-k="label" ${p.label ? 'checked' : ''}>标签</label>
       <label><input type="checkbox" data-k="facade" ${p.facade ? 'checked' : ''}>门板</label>
       <label><input type="checkbox" data-k="open" ${p.open ? 'checked' : ''}>3D 里拉开（也可直接点门板）</label></div>
@@ -1539,7 +1539,8 @@ function buildPreset(spec) {
       out.push({ ...proto, uid: uid++, pos: [x, y, 0] });
       y += fl * PITCH;
     });
-    if (roof && find({ source: 'sustainer', kind: 'roof', family: fam, n }).length) out.push({ ...protoRoof(fam, n), uid: uid++, pos: [x, y, 0] });
+    // drawers on top keep their own roof (the handle goes on it); the separate column roof is the Sustainer lid
+    if (roof && units.at(-1)[0] === 's' && find({ source: 'sustainer', kind: 'roof', family: fam, n }).length) out.push({ ...protoRoof(fam, n), uid: uid++, pos: [x, y, 0] });
     x += FAM_WIDTH[fam] + GAP;
   });
   return out;

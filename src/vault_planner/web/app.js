@@ -131,7 +131,13 @@ const pitchOf = (p) => (p.type === 'roof' ? 20 : p.floors * PITCH);
 const pieceAbove = (p) => pieces.find((q) => q !== p && Math.abs(q.pos[1] - (p.pos[1] + pitchOf(p))) < 8 && Math.abs(q.pos[0] - p.pos[0]) < dimsOf(p)[0] / 2 && Math.abs(q.pos[2] - p.pos[2]) < dimsOf(p)[2] / 2);
 // A drawer's Top Handle goes on its Gridfinity top, the "Grid" roof: not straight on the drawer, and not on the other roofs
 // or on a column roof (that one is the Sustainer lid). A Sustainer's lid takes its handle when nothing is stacked on it.
-const handleFits = (p) => !pieceAbove(p) && (p.type !== 'drawer' || /^grid$/i.test(p.roof || ''));
+// On a Sustainer the Grid roof stacks on the closed lid and carries the handle; a column roof there is the lid itself.
+const handleFits = (p) => {
+  const a = pieceAbove(p);
+  return p.type === 'sustainer' ? !a || a.type === 'roof' : !a && /^grid$/i.test(p.roof || '');
+};
+const caseGridRoof = (p) => ((p.lid ?? 'hinge') === 'hinge' && p.groof !== false && p.chandle !== 'heavy' && handleFits(p)
+  ? find({ source: 'drawer', kind: 'roof', family: FAM_BASE[p.family], n: p.n }).find((r) => /^grid$/i.test(r.variant || '')) || null : null);
 /* after a removal: whatever lost its support drops down (pieces never go up) */
 function settle() {
   const done = [];
@@ -240,7 +246,9 @@ function buildBom() {
       }
       if (on('label')) add(suni(/^Label for Sustainers/i), q, '锁/把手/小件', label);
       const ch = handleFits(u) ? u.chandle ?? 'top' : 'none';   // handle on the lid
-      if ((u.lid ?? 'hinge') === 'hinge' && ch === 'top') add(uni(/^Top Handle/i), q, '锁/把手/小件', label);
+      const groof = caseGridRoof(u);
+      if (groof) add(groof, q, '顶盖', label);
+      if (groof && ch === 'top') add(uni(/^Top Handle/i), q, '锁/把手/小件', label);
       if ((u.lid ?? 'hinge') === 'hinge' && ch === 'heavy') add(uni(/^Heawyweight Roof Handle/i), q, '锁/把手/小件', label);
       if (u.baseplate) {
         const bps = parts.filter((p) => p.source === 'suni' && p.group === 'Baseplates' && new RegExp(`^${fb}${n}\\b`).test(p.name));
@@ -920,13 +928,23 @@ function addCaseParts(g, p, ghost, tint, mc) {
     const lidG = new THREE.Group(); lidG.position.set(0, pitch - plug - axis.y, -axis.z); piv.add(lidG);
     (tagNow = 'lid', mk)(lg, hexFor('roof', p, (studio ? STUDIO_COLORS : COLORS).roof), (W - lw) / 2, 0, 0, lidG).userData.ex = [0, 60, 0];
     lidTop = pitch - plug + lh;
-    // handle on top of the lid (turns with it); hidden when something is stacked on the case
-    const hp = (p.chandle ?? 'top') === 'top' ? uni(/^Top Handle/i) : (p.chandle === 'heavy' ? uni(/^Heawyweight Roof Handle/i) : null);
+    // the Grid roof stacks on the lid like another module (and swings with it)
+    const gr = above ? null : caseGridRoof(p);
+    if (gr && !meshCache[gr.id]) loadMesh(gr.id);
+    let handleY = lh;
+    if (gr && ready(gr)) {
+      const rg = rotated(gr.id, 'susFlip', MAP.lid); const [rw, rh, rd] = size(rg);
+      const y = p.floors * PITCH - (pitch - plug);
+      (tagNow = 'groof', mk)(rg, hexFor('roof', p, (studio ? STUDIO_COLORS : COLORS).roof), (W - rw) / 2, y, (D - rd) / 2, lidG).userData.ex = [0, 100, 0];
+      handleY = y + rh;
+    }
+    // handle: the Top Handle sits on the Grid roof, the heavyweight one on the lid; hidden when something is stacked on the case
+    const hp = (p.chandle ?? 'top') === 'top' ? (gr && ready(gr) ? uni(/^Top Handle/i) : null) : (p.chandle === 'heavy' ? uni(/^Heawyweight Roof Handle/i) : null);
     if (hp && !meshCache[hp.id]) loadMesh(hp.id);
     if (hp && !above && ready(hp)) {
       const hg = p.chandle === 'heavy' ? meshCache[hp.id].geo : rotated(hp.id, 'handle3', (x, y, z) => [-z, -x, y]);
       const [hw, , hd] = size(hg); const ld = lg.boundingBox.max.z;
-      (tagNow = 'chandle', mk)(hg, dark, (W - hw) / 2, lh, (ld - hd) / 2, lidG).userData.ex = [0, 110, 0];
+      (tagNow = 'chandle', mk)(hg, dark, (W - hw) / 2, handleY, gr ? (D - hd) / 2 : (ld - hd) / 2, lidG).userData.ex = [0, 160, 0];
     }
     if (ready(c.top) && (FAM_BASE[p.family] === 'L' || FAM_BASE[p.family] === 'XL')) {
       // top leaf (one of the pair in the file): plate under the lid, knuckle on the rod
@@ -1417,6 +1435,7 @@ function renderInspector() {
         ${find({ source: 'sustainer', kind: 'roof', family: FAM_BASE[p.family], n: p.n }).some((r) => /Whole/i.test(r.name)) ? _t`<label>盖板 <select data-k="roofMode">${opt([['whole', _t('整体')], ['split', _t('分体（两半 + 连接件）')]], p.roofMode)}</select></label>` : ''}
         <label><input type="checkbox" data-k="open" ${p.open ? 'checked' : ''}>3D 里打开翻盖（也可直接点盖子/搭扣）</label>
         <label><input type="checkbox" data-k="lock" ${p.lock !== false ? 'checked' : ''}>门板搭扣锁 ×${caseCount(FAM_BASE[p.family])}</label>
+        <label><input type="checkbox" data-k="groof" ${p.groof !== false ? 'checked' : ''}>盖上叠 Grid 顶盖（Top Handle 装在它上面）</label>
         <label>盖上把手 <select data-k="chandle">${opt([['top', _t('Top Handle（同抽屉）')], ['heavy', _t('重型把手（另需 M6×50 ×2）')], ['none', _t('不要')]], p.chandle ?? 'top')}</select></label>
         <label><input type="checkbox" data-k="label" ${p.label !== false ? 'checked' : ''}>标签</label>
         <p class="hint">铰链（一对上铰链 + 一对下铰链 + 铰链销）随翻盖自动加入。</p></div>

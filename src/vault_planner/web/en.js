@@ -435,4 +435,6 @@ export const EN = {
   "分隔式": "Dividers",
   "密封式": "Sealed",
   "七种内部配置（4 种翻盖箱 + 3 种抽屉）": "Seven inside configurations (4 cases + 3 drawers)",
+  "盖上叠 Grid 顶盖（Top Handle 装在它上面）": "Grid roof on the lid (the Top Handle mounts on it)",
+  "把 Grid 顶盖叠到盖子上，再把把手装在顶盖上。": "Stack the Grid roof on the lid, then fit the handle on the roof.",
 };

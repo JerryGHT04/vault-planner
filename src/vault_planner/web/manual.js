@@ -290,8 +290,8 @@ export async function makeManual(ctx, progress = () => {}) {
       if (p.facade) step(sec, { title: _t('门板'), parts: chips([...pickG('门板'), ...pick(/^Label for Sustainers/i)]), hw: [{ name: _t('M4×20 螺丝'), n: 7 }],
         shot: solo(['module', 'lid', 'hingeTop', 'hingeBot', 'rod', 'casefacade', 'latch'], ['casefacade', 'latch'], { casefacade: [0, 0, 90], latch: [0, 0, 90] }, { open: true }),
         text: _t('把装好锁的门板用 M4×20 螺丝固定到箱体正面，再插入标签。') });
-      if (hinged && (p.chandle ?? 'top') !== 'none') step(sec, { title: _t('把手'), parts: chips(pick(/Top Handle|Roof Handle/i)), hw: p.chandle === 'heavy' ? [{ name: _t('M6×50 螺丝'), n: 2 }] : [],
-        shot: solo(['module', 'lid', 'rod', 'casefacade', 'latch', 'chandle'], ['chandle'], { chandle: [0, 70, 0] }), text: _t('把把手装到盖子上。') });
+      if (hinged && (p.chandle ?? 'top') !== 'none') step(sec, { title: _t('把手'), parts: chips([...pickG('顶盖').filter(([x]) => /Grid Roof/i.test(x.name)), ...pick(/Top Handle|Roof Handle/i)]), hw: p.chandle === 'heavy' ? [{ name: _t('M6×50 螺丝'), n: 2 }] : [],
+        shot: solo(['module', 'lid', 'rod', 'casefacade', 'latch', 'groof', 'chandle'], ['groof', 'chandle'], { groof: [0, 50, 0], chandle: [0, 110, 0] }), text: p.groof !== false && p.chandle !== 'heavy' ? _t('把 Grid 顶盖叠到盖子上，再把把手装在顶盖上。') : _t('把把手装到盖子上。') });
       const sd = p.sdiv || {};
       if (sd.w || sd.d || p.baseplate) step(sec, { title: _t('隔板'), parts: chips(pickG('分隔板', '底板')), shot: solo(['module', 'lid', 'hingeTop', 'hingeBot', 'rod', 'casefacade', 'latch', 'divider'], ['divider'], { divider: [0, 110, 0] }, { open: true }),
         text: _t('先去掉箱体里的手动支撑，再按需要插入隔板（和底板）。') });

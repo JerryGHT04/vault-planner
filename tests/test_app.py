@@ -96,7 +96,7 @@ def test_every_chinese_string_has_english():
         src = f.read()
     keys = {json.loads(m) for m in re.findall(r'^  ("(?:[^"\\]|\\.)*"): ', src, re.M)}
     missing = []
-    for name in ("app.js", "plate.js", "manual.js", "setup.js", "filament.js", "dividers.js", "printers.js", "local/boot.js", "local/backend.js"):
+    for name in ("app.js", "plate.js", "manual.js", "setup.js", "filament.js", "dividers.js", "inside.js", "printers.js", "local/boot.js", "local/backend.js"):
         with open(os.path.join(WEB, name), encoding="utf-8") as f:
             code = f.read()
         for quoted in re.findall(r"_?\bt\('((?:[^'\\]|\\.)*)'\)", code):

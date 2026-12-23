@@ -7,6 +7,7 @@ import { makeManual } from './manual.js';
 import { LANG, setLang, translatePage } from './i18n.js';
 import { showSetup } from './setup.js';
 import { gridPlan, HOLE } from './dividers.js';
+import { slotCentres, spread, shells } from './inside.js';
 import { PRINTERS, PRINTER_GROUPS } from './printers.js';
 
 /* ---------- catalog ---------- */
@@ -548,6 +549,64 @@ function rotated(id, key, fn) {
   g.computeBoundingSphere();
   return (rotCache[k] = g);
 }
+/* ---------- what goes inside: always the original models ---------- */
+const readyGeo = (x) => { if (!x) return null; if (!meshCache[x.id]) loadMesh(x.id); return meshCache[x.id] && meshCache[x.id].geo ? meshCache[x.id].geo : null; };
+const sizeOf = (geo) => { geo.computeBoundingBox(); const b = geo.boundingBox.max; return [b.x, b.y, b.z]; };
+// turned to x width, y up, z depth. Rotations only (a mirror turns a mesh inside out).
+const POSE = {
+  cross: (x, y, z) => [x, z, -y],     // grid divider across the drawer: stored length x, flared foot at z = 0
+  along: (x, y, z) => [y, z, x],      // grid divider front to back
+  flat: (x, y, z) => [x, y, z],       // case width / seal / S-M divider: stored standing, length x
+  deep: (x, y, z) => [z, x, y],       // case depth divider: stored with its height along x, length y
+};
+// previews are stored turned by meta.rot (about z) to fit the bed: undo that, so poses start from the file's own axes
+const unturned = (id) => { const r = meshCache[id].meta?.rot || 0, c = Math.cos(r), n = Math.sin(r); return (x, y, z) => [c * x - n * y, n * x + c * y, z]; };
+const posed = (x, pose) => {
+  if (!readyGeo(x)) return null;
+  const back = unturned(x.id);
+  return rotated(x.id, 'pose-' + pose, (a, b, c) => POSE[pose](...back(a, b, c)));
+};
+const slotCache = {};
+function slotsOf(x, pose, axis) {
+  const key = x.id + '|' + pose;
+  if (slotCache[key]) return slotCache[key];
+  const geo = posed(x, pose); if (!geo) return [];
+  return (slotCache[key] = slotCentres(geo.attributes.position.array, geo.index && geo.index.array, axis, sizeOf(geo)[axis]));
+}
+// the Gridfinity plate(s) of a Sustainer, laid flat and turned to fit the width W (XL6 / XL7 come in two parts)
+function caseBaseplates(p, W) {
+  const fb = FAM_BASE[p.family];
+  return parts.filter((x) => x.source === 'suni' && x.group === 'Baseplates' && new RegExp(`^${fb}${p.n}\\b`).test(x.name)).map((x) => {
+    const geo = readyGeo(x); if (!geo) return null;
+    const [ex, ey, ez] = sizeOf(geo);
+    const up = ey <= ex && ey <= ez ? 'y' : ez <= ex ? 'z' : 'x';
+    const flat = { y: (a, b, c) => [a, b, c], z: (a, b, c) => [a, c, -b], x: (a, b, c) => [b, a, -c] }[up];
+    let g = rotated(x.id, 'bpFlat', flat), s = sizeOf(g);
+    if (s[0] > W) { g = rotated(x.id, 'bpFlatTurned', (a, b, c) => { const [i, j, k] = flat(a, b, c); return [k, j, -i]; }); s = sizeOf(g); }
+    return { g, s };
+  }).filter(Boolean);
+}
+// the two hinge rods, split out of their file: each lies along +x from its head (at x = 0), shaft centred on the axis
+const rodCache = {};
+function rodGeos(x) {
+  if (rodCache[x.id]) return rodCache[x.id];
+  const geo = posed(x, 'flat'); if (!geo) return [];
+  return (rodCache[x.id] = shells(geo.attributes.position.array, geo.index && geo.index.array).slice(0, 2).map((v) => {
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < v.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], v[i]); hi[k] = Math.max(hi[k], v[i]); }
+    const end = (at) => { const a = [1e9, 1e9], b = [-1e9, -1e9]; for (let i = 0; i < v.length; i += 3) if (Math.abs(v[i] - at) < 1) for (let k = 0; k < 2; k++) { a[k] = Math.min(a[k], v[i + 1 + k]); b[k] = Math.max(b[k], v[i + 1 + k]); } return { size: (b[0] - a[0]) * (b[1] - a[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; };
+    const left = end(lo[0]), right = end(hi[0]), flip = right.size > left.size, mid = (flip ? left : right).mid;
+    const out = new Float32Array(v.length);
+    for (let i = 0; i < v.length; i += 3) {       // flip = half turn about y
+      out[i] = flip ? hi[0] - v[i] : v[i] - lo[0];
+      out[i + 1] = v[i + 1] - mid[0];
+      out[i + 2] = (v[i + 2] - mid[1]) * (flip ? -1 : 1);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.computeVertexNormals();
+    return g;
+  }));
+}
+
 /* drawer baseplates: which files each choice means (XL6/XL7 plain plates come in two parts) */
 const BASE_OPTS = [
   ['plain', _t('普通底板'), (n) => !/Handle|Gridfinity/i.test(n)],
@@ -660,13 +719,16 @@ function addDrawerParts(g, p, mc, ghost, tint) {
     }
     const grid = hasDividers(p) ? gridPlan(FAM_BASE[p.family], p.n, p.div.across, p.div.along) : null;
     if (grid) {
-      const cx = bx + bb.max.x / 2, cz = bz + bb.max.z / 2, t = 1.6;
-      const h = Math.min(+p.div.h, by + bb.max.y - floorY);
-      const dm = partMat(tint ?? hexFor('box', p, 0x9db8d8), ghost, 0.5);
-      const plate = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), dm); m.position.set(x, floorY + h / 2, z); m.userData.toggle = true; m.userData.part = 'divider'; m.userData.ex = [0, 90, 0]; slide.add(m); };
+      const cx = bx + bb.max.x / 2, cz = bz + bb.max.z / 2;
+      const color = hexFor('box', p, 0x9db8d8);
+      const put = (len, pose, x, z) => {
+        const geo = posed(divider(p.div.h, len), pose); if (!geo) return;
+        const [w, , d] = sizeOf(geo);
+        (tagNow = 'divider', mk)(geo, color, x - w / 2, floorY, z - d / 2).userData.ex = [0, 90, 0];
+      };
       const at = (i, count) => (i - (count - 1) / 2) * HOLE;     // centre of hole i
-      grid.crossRows.forEach((r) => plate(grid.crossLen * HOLE, t, cx, cz + at(r, grid.D)));
-      grid.segments.forEach((s) => { if (s.len >= 5) grid.alongCols.forEach((c) => plate(t, s.len * HOLE, cx + at(c, grid.W), cz + at(s.from + (s.len - 1) / 2, grid.D))); });
+      grid.crossRows.forEach((r) => put(grid.crossLen, 'cross', cx, cz + at(r, grid.D)));
+      grid.segments.forEach((s) => { if (s.len >= 5) grid.alongCols.forEach((c) => put(s.len, 'along', cx + at(c, grid.W), cz + at(s.from + (s.len - 1) / 2, grid.D))); });
     }
   }
   if (facade && meshCache[facade.id] && meshCache[facade.id].geo) {
@@ -873,13 +935,52 @@ function addCaseParts(g, p, ghost, tint, mc) {
     }
     if (!ghost) animate(p.uid, open ? 1 : 0, (t) => { piv.rotation.x = -THREE.MathUtils.degToRad(105) * t; });
   }
-  // case dividers (simple boards): w = across the width, d = front to back
+  // inside the case: Gridfinity plate on the floor, then the dividers (slot positions are read from the divider files)
   const sd = p.sdiv || {};
-  if ((sd.w || sd.d) && !ghost) {
-    const dm = partMat(tint ?? hexFor('box', p, 0x9db8d8), ghost, 0.5), x0 = 6, x1 = W - 6, z0 = 7, z1 = D - 3, y0 = 4, h = Math.max(10, pitch - 10);
-    const plate = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), dm); m.position.set(x, y0 + h / 2, z); m.userData.part = 'divider'; m.userData.ex = [0, 90, 0]; g.add(m); };
-    for (let i = 1; i <= (sd.w || 0); i++) plate(x1 - x0, 1.6, (x0 + x1) / 2, z0 + ((z1 - z0) * i) / ((sd.w || 0) + 1));
-    for (let i = 1; i <= (sd.d || 0); i++) plate(1.6, z1 - z0, x0 + ((x1 - x0) * i) / ((sd.d || 0) + 1), (z0 + z1) / 2);
+  if (!ghost) {
+    const fb = FAM_BASE[p.family], fs = p.floors === 1 ? '1F' : p.floors === 2 ? '2F' : '4F';
+    const color = hexFor('box', p, 0x9db8d8), cx = W / 2, z0 = 7, z1 = D - 3, cz = (z0 + z1) / 2;
+    let y0 = 3;
+    if (p.baseplate) {
+      const bps = caseBaseplates(p, W);
+      const sideBySide = bps.reduce((n, b) => n + b.s[0], 0) <= W;
+      let off = -bps.reduce((n, b) => n + b.s[sideBySide ? 0 : 2], 0) / 2;
+      bps.forEach((b) => {
+        const x = sideBySide ? cx + off : cx - b.s[0] / 2, z = sideBySide ? cz - b.s[2] / 2 : cz + off;
+        (tagNow = 'baseplate', mk)(b.g, color, x, y0, z).userData.ex = [0, 45, 0];
+        off += b.s[sideBySide ? 0 : 2];
+      });
+      if (bps.length) y0 += bps[0].s[1];
+    }
+    const put = (part, pose, x, z) => {
+      const geo = posed(part, pose); if (!geo) return 0;
+      const [w, , d] = sizeOf(geo);
+      (tagNow = 'divider', mk)(geo, color, x - w / 2, y0, z - d / 2).userData.ex = [0, 90, 0];
+      return w;
+    };
+    const one = (re) => suni(re, 'Dividers');
+    if (fb === 'S' || fb === 'M') {
+      spread(sd.w || 0, z1 - z0).forEach((z) => put(one(new RegExp(`^${fb}${fs} Divider`, 'i')), 'flat', cx, cz + z));
+    } else {
+      const across = fb === 'L' ? one(new RegExp(`^L-${fs} Width Divider`, 'i')) : one(/^XL Width Divider/i);
+      const deep = one(new RegExp(fb === 'L' ? `^L${p.n}-${fs} Depth Divider` : `^XL${p.n} Depth Divider`, 'i'));
+      if (sd.w || sd.d) {
+        const xs = spread(sd.d || 0, W - 12, sd.d && readyGeo(across) ? slotsOf(across, 'flat', 0) : []);
+        const zs = spread(sd.w || 0, z1 - z0, sd.w && readyGeo(deep) ? slotsOf(deep, 'deep', 2) : []);
+        xs.forEach((x) => put(deep, 'deep', cx + x, cz));
+        zs.forEach((z) => put(across, 'flat', cx, cz + z));
+      }
+      spread(sd.seal || 0, z1 - z0).forEach((z) => {      // one group = one row of boards across the case
+        if (fb === 'L') {
+          const part = one(new RegExp(`^L-${fs} Seal Divider`, 'i'));
+          [-1, 1].forEach((side) => put(part, 'flat', cx + (side * W) / 4, cz + z));
+        } else {
+          const mid = one(/^XL Seal Divider \(Center\)/i), end = one(/^XL Seal Divider \(Sides\)/i);
+          const w = put(mid, 'flat', cx, cz + z), s = readyGeo(end) ? sizeOf(posed(end, 'flat'))[0] : 0;
+          if (w && s) [-1, 1].forEach((side) => put(end, 'flat', cx + side * (w / 2 + s / 2 + 2), cz + z));
+        }
+      });
+    }
   }
   if (hinged && ready(c.bot)) {
     // bottom leaf: plate down the inside of the back wall, knuckle up in the notch, on the rod
@@ -887,17 +988,13 @@ function addCaseParts(g, p, ghost, tint, mc) {
     if (kn) notches.forEach((nt) => { (tagNow = 'hingeBot', mk)(bg, dark, nt.x - bg.boundingBox.max.x / 2, axis.y - kn.y, axis.z - kn.z, g, false).userData.ex = [0, 0, -50]; });
   }
   if (hinged && notches.length) {
-    // the two hinge rods, pushed through the knuckles from both outer ends (Sustainers Assembly 8). Simple stand-in shape:
-    // the rod file holds the pair nested together, so it is not split up here. Length as in the file: S-M 75 mm, L-XL 98.5 mm.
-    const fb = FAM_BASE[p.family], len0 = fb === 'S' || fb === 'M' ? 75 : 98.5;
-    const ends = [notches[0], notches[notches.length - 1]], len = Math.min(len0, notches.length === 1 ? ends[0].w / 2 - 1 : ends[0].w);
-    const rodG = new THREE.CylinderGeometry(3, 3, len, 20).rotateZ(Math.PI / 2).translate(len / 2, 0, 0)
-      .clone(); const headG = new THREE.CylinderGeometry(6, 6, 4, 24).rotateZ(Math.PI / 2).translate(-2, 0, 0);
-    const rm = partMat(tint ?? hexFor('small', p, 0xf0892e), ghost, 0.5);
-    [[ends[0].x - ends[0].w / 2, 1, [-70, 0, 0]], [ends[1].x + ends[1].w / 2, -1, [70, 0, 0]]].forEach(([x, dir, ex]) => {
-      const r = new THREE.Group(); r.position.set(x, axis.y, axis.z); if (dir < 0) r.rotation.y = Math.PI;
-      [rodG, headG].forEach((gg) => { const m = new THREE.Mesh(gg, rm); m.userData.part = 'rod'; m.userData.toggle = false; m.userData.ex = [ex[0] * dir, 0, 0]; r.add(m); });
-      g.add(r);
+    // the two hinge rods, pushed through the knuckles from both outer ends (Sustainers Assembly 8), heads outermost
+    const fb = FAM_BASE[p.family];
+    const rods = rodGeos(suni(fb === 'S' || fb === 'M' ? /^S-M Rods/i : /^L-XL Rods/i, 'Rods'));
+    const ends = [notches[0], notches[notches.length - 1]], rm = partMat(tint ?? hexFor('small', p, 0xf0892e), ghost, 0.5);
+    if (rods.length === 2) [[ends[0].x - ends[0].w / 2 - 4, 1, [-70, 0, 0]], [ends[1].x + ends[1].w / 2 + 4, -1, [70, 0, 0]]].forEach(([x, dir, ex], i) => {
+      const m = new THREE.Mesh(rods[i], rm); m.position.set(x, axis.y, axis.z); if (dir < 0) m.rotation.y = Math.PI;
+      m.userData.part = 'rod'; m.userData.toggle = false; m.userData.ex = ex; g.add(m);
     });
   }
   if (p.facade && p.lock !== false && ready(c.latch)) {
@@ -1212,6 +1309,23 @@ function setDiv(p, k, v, delta = false) {
   }
   commit(); renderDivPanel();
 }
+function setInside(p, kind) {
+  if (p.type === 'drawer') {
+    if (kind === 'grid') {
+      if (!hasDividers(p)) p.div = { h: p.floors === 1 ? '34.5' : '82.5', across: 1, along: 1 };
+      p.baseplate = 'none';                 // the dividers plug into the holes of the box floor
+      return;
+    }
+    p.div = { h: 'none', across: 0, along: 0 };
+    p.baseplate = kind === 'empty' ? 'none' : BASE_OPTS.find((b) => b[0] !== 'none' && baseplatesOf(p, b[0]).length)?.[0] || 'plain';
+    return;
+  }
+  const variants = find({ source: 'sustainer', kind: 'module', family: p.family, n: p.n, floors: p.floors }).map((m) => m.variant);
+  const pick = (re) => variants.find((v) => re.test(v)), wide = ['L', 'XL'].includes(FAM_BASE[p.family]);
+  p.variant = (kind === 'sealed' ? pick(/sealed/i) : kind === 'dividers' ? pick(/dividers/i) : pick(/flat/i)) ?? pick(/^$/) ?? variants[0] ?? '';
+  p.baseplate = kind === 'gridfinity';
+  p.sdiv = kind === 'dividers' ? { w: 2, d: wide ? 2 : 0, seal: 0 } : kind === 'sealed' ? { w: 0, d: 0, seal: 1 } : { w: 0, d: 0, seal: 0 };
+}
 function removeSelected() { pieces = pieces.filter((p) => p.uid !== selectedUid); selectedUid = null; settle(); commit(); }
 function fitView() {
   if (!pieces.length) { controls.target.set(150, 150, 100); camera.position.set(700, 500, 1300); return; }
@@ -1275,7 +1389,10 @@ function renderInspector() {
     html += _t`<div class="row"><label>门板颜色 <select data-k="facadeColor">${opt([['', _t('跟随配色方案')], ...filaments.map((f) => [f.id, f.name])], p.facadeColor || '')}</select></label></div>`;
   }
   if (p.type === 'drawer') {
-    html += _t`<div class="row"><select data-k="baseplate">${opt(BASE_OPTS.filter((b) => b[0] === 'none' || baseplatesOf(p, b[0]).length).map((b) => [b[0], b[1]]), p.baseplate || 'plain')}</select>
+    const inside = hasDividers(p) ? 'grid' : p.baseplate === 'none' ? 'empty' : 'gridfinity';
+    const plates = BASE_OPTS.filter((b) => b[0] !== 'none' && baseplatesOf(p, b[0]).length).map((b) => [b[0], b[1]]);
+    html += _t`<div class="row"><label>内部配置 <select data-inside>${opt([['empty', _t('空抽屉')], ['gridfinity', _t('Gridfinity 底板')], ['grid', _t('网格分隔板')]], inside)}</select></label></div>`;
+    html += _t`<div class="row">${inside === 'gridfinity' && plates.length > 1 ? `<select data-k="baseplate">${opt(plates, p.baseplate || 'plain')}</select>` : ''}
       ${pieceAbove(p) ? '' : _t`<select data-k="roof" title="装在这一列最上面">${opt([...roofs.map((r) => [r, ROOF_DESC[r] || r + _t(' 顶盖')]), ['none', _t('无顶盖')]], p.roof)}</select>`}
       <select data-k="lock">${opt([['key', _t('旋钮 Key（拉手，转一下可锁）')], ['hidden', _t('隐藏钥匙（拔掉钥匙才锁住）')], ['none', _t('不装旋钮（门板孔空着，没法拉）')]], p.lock)}</select></div>
       <div class="row"><label><input type="checkbox" data-k="handle" ${p.handle ? 'checked' : ''}>顶部把手${p.handle && !handleFits(p) ? _t` <small class="hint">（${pieceAbove(p) ? (pieceAbove(p).type === 'roof' ? _t('上面是列顶盖') : _t('上面压着模块')) : _t('要装在 Grid 顶盖上')}，不装）</small>` : ''}</label>
@@ -1289,7 +1406,11 @@ function renderInspector() {
       <div class="row"><button data-a="applyAll" title="把底板、顶盖、锁、内部件和分隔板设置复制到同系列同深度的所有抽屉">应用到同规格抽屉</button></div>`;
   } else if (p.type === 'sustainer') {
     const vs = [...new Set(find({ source: 'sustainer', kind: 'module', family: p.family, n: p.n, floors: p.floors }).map((m) => m.variant))];
-    html += _t`<div class="row">${vs.length > 1 ? `<select data-k="variant">${opt(vs.map((v) => [v, v || _t('默认')]), p.variant)}</select>` : ''}
+    const filled = !!(p.sdiv && (p.sdiv.w || p.sdiv.d || p.sdiv.seal));
+    const inside = /sealed/i.test(p.variant) || p.sdiv?.seal ? 'sealed' : /dividers/i.test(p.variant) || filled ? 'dividers' : p.baseplate ? 'gridfinity' : 'flat';
+    const kinds = [['flat', _t('平底（空箱）')], ['gridfinity', _t('Gridfinity 底板')], ['dividers', _t('分隔式')], ...(vs.some((v) => /sealed/i.test(v)) ? [['sealed', _t('密封式')]] : [])];
+    html += _t`<div class="row"><label>内部配置 <select data-inside>${opt(kinds, inside)}</select></label></div>`;
+    html += _t`<div class="row">
       <label><input type="checkbox" data-k="facade" ${p.facade ? 'checked' : ''}>门板</label></div>
       <div class="sub"><b>翻盖箱（Sustainer）</b>
         <label>顶盖 <select data-k="lid">${opt([['hinge', _t('铰链翻盖（向上掀开）')], ['none', _t('不要盖（上面叠别的模块）')]], p.lid ?? 'hinge')}</select></label>
@@ -1298,7 +1419,6 @@ function renderInspector() {
         <label><input type="checkbox" data-k="lock" ${p.lock !== false ? 'checked' : ''}>门板搭扣锁 ×${caseCount(FAM_BASE[p.family])}</label>
         <label>盖上把手 <select data-k="chandle">${opt([['top', _t('Top Handle（同抽屉）')], ['heavy', _t('重型把手（另需 M6×50 ×2）')], ['none', _t('不要')]], p.chandle ?? 'top')}</select></label>
         <label><input type="checkbox" data-k="label" ${p.label !== false ? 'checked' : ''}>标签</label>
-        <label><input type="checkbox" data-k="baseplate" ${p.baseplate ? 'checked' : ''}>Gridfinity 底板</label>
         <p class="hint">铰链（一对上铰链 + 一对下铰链 + 铰链销）随翻盖自动加入。</p></div>
       <div class="sub"><b>分隔板</b>
         <p class="hint">${divSummary(p)}${p.variant ? _t` · 当前模块：${esc(p.variant)}` : ''}</p>
@@ -1314,6 +1434,8 @@ function renderInspector() {
       commit(); renderInspector();
     };
   });
+  const insideEl = host.querySelector('[data-inside]');
+  if (insideEl) insideEl.onchange = () => { setInside(p, insideEl.value); commit(); renderInspector(); };
   host.querySelectorAll('[data-sd]').forEach((el) => {
     el.onchange = () => { p.sdiv = { w: 0, d: 0, seal: 0, ...(p.sdiv || {}), [el.dataset.sd]: Math.max(0, Math.min(12, +el.value || 0)) }; commit(); renderInspector(); };
   });
@@ -1518,6 +1640,17 @@ const PRESETS = [
     ['d', 4], ['d', 2, { paint: '#c12e1f' }], ['d', 1], ['d', 1, { lock: 'hidden', paint: '#8e9089' }]], true]],
   colors: { name: _t('药箱：白色柜身 · 急救抽屉红色'), shell: '#f4f4f1', facade: '#f4f4f1', box: '#f4f4f1', roof: '#f4f4f1', small: '#c12e1f', inner: '#f4f4f1' } },
   // divider demos, bottom -> top: cells(drawer floors, across, along, height); no baseplate, the dividers use its holes
+  // the seven inside configurations: four cases in the back row, three drawers pulled out in front (rows: z in the column)
+  { id: 'seven', name: _t('七种内部配置（4 种翻盖箱 + 3 种抽屉）'), rows: [
+    { z: -460, cols: [
+      ['M', 5, [['s', 2, '', { open: true }]], false],
+      ['M', 5, [['s', 1, '', { baseplate: true, open: true }]], false],
+      ['L', 5, [['s', 1, 'Dividers', { sdiv: { w: 2, d: 2, seal: 0 }, open: true }]], false],
+      ['L', 5, [['s', 1, 'Sealed', { sdiv: { w: 0, d: 0, seal: 1 }, open: true }]], false]] },
+    { z: 0, cols: [
+      ['M', 5, [['d', 1, { baseplate: 'none', open: true }]], false],
+      ['M', 5, [['d', 1, { open: true }]], false],
+      ['M', 5, [['d', 1, { baseplate: 'none', div: { h: '34.5', across: 1, along: 2 }, open: true }]], false]] }] },
   { id: 'divDesk', name: _t('分格示例：文具抽屉（M5，3 个 1F）'), cols: [['M', 5, [cells(1, 1, 2), cells(1, 1, 1), cells(1, 0, 3, '20', true)], true]] },
   { id: 'divParts', name: _t('分格示例：小零件（M5，6 / 8 / 10 格）'), cols: [['M', 5, [cells(1, 1, 4), cells(1, 1, 3), cells(1, 1, 2, '34.5', true)], true]] },
   { id: 'divTools', name: _t('分格示例：工具（M5，长条槽）'), cols: [['M', 5, [cells(2, 0, 2), cells(1, 1, 1), cells(1, 0, 4, '34.5', true)], true]] },
@@ -1530,19 +1663,19 @@ function nearestFil(hex) {
 }
 function buildPreset(spec) {
   const out = [];
-  let x = 0, uid = 1;
-  spec.cols.forEach(([fam, n, units, roof]) => {
+  let uid = 1;
+  (spec.rows || [{ z: 0, cols: spec.cols }]).forEach(({ z, cols }) => { let x = 0; cols.forEach(([fam, n, units, roof]) => {
     let y = 0;
-    units.forEach(([t, fl, o]) => {
+    units.forEach(([t, fl, o, more]) => {
       const { paint, ...extra } = t === 'd' ? o || {} : {};
-      const proto = t === 'd' ? { ...protoDrawer(fam, n, fl), ...extra, ...(paint && filaments.length ? { facadeColor: nearestFil(paint) } : {}) } : protoSustainer(fam, n, fl, o || '');
-      out.push({ ...proto, uid: uid++, pos: [x, y, 0] });
+      const proto = t === 'd' ? { ...protoDrawer(fam, n, fl), ...extra, ...(paint && filaments.length ? { facadeColor: nearestFil(paint) } : {}) } : { ...protoSustainer(fam, n, fl, o || ''), ...more };
+      out.push({ ...proto, uid: uid++, pos: [x, y, z] });
       y += fl * PITCH;
     });
     // drawers on top keep their own roof (the handle goes on it); the separate column roof is the Sustainer lid
-    if (roof && units.at(-1)[0] === 's' && find({ source: 'sustainer', kind: 'roof', family: fam, n }).length) out.push({ ...protoRoof(fam, n), uid: uid++, pos: [x, y, 0] });
+    if (roof && units.at(-1)[0] === 's' && find({ source: 'sustainer', kind: 'roof', family: fam, n }).length) out.push({ ...protoRoof(fam, n), uid: uid++, pos: [x, y, z] });
     x += FAM_WIDTH[fam] + GAP;
-  });
+  }); });
   return out;
 }
 $('#presetSel').innerHTML += PRESETS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');

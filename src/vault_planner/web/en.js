@@ -428,4 +428,11 @@ export const EN = {
   "上面是列顶盖": "a column roof is on top",
   "要装在 Grid 顶盖上": "it mounts on the Grid roof",
   "{} 上面是列顶盖，装不了顶部把手：删掉列顶盖，改用抽屉自带的 Grid 顶盖": "{}: a column roof is on top, so no top handle fits. Delete the column roof and use the drawer’s own Grid roof",
+  "内部配置": "Inside",
+  "空抽屉": "Empty drawer",
+  "网格分隔板": "Grid dividers",
+  "平底（空箱）": "Flat (empty case)",
+  "分隔式": "Dividers",
+  "密封式": "Sealed",
+  "七种内部配置（4 种翻盖箱 + 3 种抽屉）": "Seven inside configurations (4 cases + 3 drawers)",
 };
